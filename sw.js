@@ -1,4 +1,4 @@
-const SHELL = 'funambola-shell-v3';
+const SHELL = 'funambola-shell-v4';
 const root = new URL('./', self.location.href).href;
 
 self.addEventListener('install', event => {
@@ -8,7 +8,7 @@ self.addEventListener('install', event => {
 });
 
 self.addEventListener('activate', event => {
-  event.waitUntil(Promise.all(['funambola-shell-v1', 'funambola-shell-v2'].map(key => caches.delete(key)))
+  event.waitUntil(Promise.all(['funambola-shell-v1', 'funambola-shell-v2', 'funambola-shell-v3'].map(key => caches.delete(key)))
     .then(() => self.clients.claim()));
 });
 
