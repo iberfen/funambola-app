@@ -465,6 +465,35 @@ function madridEndOfDay(day){
    .find(part=>part.type==='timeZoneName').value.replace('GMT','');
  return new Date(Date.parse(next.toISOString().slice(0,10)+'T00:00:00'+offset)-1).toISOString();
 }
+// Rebuild each balance at the time of use, including later administrative edits.
+function bonusActivityRows(balances,uses,changes){
+ const rows=[];
+ for(const b of balances){
+   const sessions=uses.filter(u=>u.pack_id===b.id).map((u,index)=>({
+     use:u,date:u.used_at||u.used_on,index
+   }));
+   const edits=changes.filter(c=>c.pack_id===b.id)
+     .sort((a,b)=>Date.parse(a.changed_at)-Date.parse(b.changed_at)||Number(a.id)-Number(b.id));
+   const first=edits[0];
+   let remaining=first?Number(first.previous.remaining)+sessions.filter(s=>Date.parse(s.date)<Date.parse(first.changed_at)).length:Number(b.total_sessions);
+   let expiry=first?first.previous.expiry:b.expires_at;
+   let consumed=0;
+   const timeline=[...sessions,...edits.map(change=>({change,date:change.changed_at}))]
+     .sort((a,b)=>Date.parse(a.date)-Date.parse(b.date)||
+       (a.change&&b.change?Number(a.change.id)-Number(b.change.id):a.change?1:b.change?-1:a.index-b.index));
+   for(const entry of timeline){
+     if(entry.change){
+       remaining=Number(entry.change.current_value.remaining);
+       expiry=entry.change.current_value.expiry;
+     }else{
+       consumed++;
+       remaining=Math.max(0,remaining-1);
+       rows.push({pack:b,use:entry.use,date:entry.date,consumed,remaining,expiry});
+     }
+   }
+ }
+ return rows.sort((a,b)=>Date.parse(b.date)-Date.parse(a.date));
+}
 function renderAdminBonuses(){
  if(!profile?.is_admin||!session)return;
  const names=new Map(allMemberProfiles.map(p=>[p.id,p.full_name]));
@@ -478,14 +507,10 @@ function renderAdminBonuses(){
  const eligible=bonusBalances.filter(b=>!chosen||b.user_id===chosen);
  set('bonusOverview',eligible.filter(b=>!filter||b.status===filter||(filter==='active'&&b.status==='expiring_soon'))
    .map(b=>bonusCard(b,title(b),true)).join('')||'No hay bonos para esta selección.');
- const byId=new Map(eligible.map(b=>[b.id,b]));
- set('bonusActivity',[...bonusUses,...dailyUses].filter(u=>byId.has(u.pack_id))
-   .sort((a,b)=>String(b.used_at).localeCompare(String(a.used_at))).slice(0,50)
-   .map(u=>{
-     const b=byId.get(u.pack_id);
-     return item(title(b),fmt(u.used_at||u.used_on)+' · Consumidas: '+b.consumed_sessions+
-       ' · Restantes en el bono: '+(b.cancelled_at?0:b.remaining_sessions)+' · Caducidad: '+fmt(b.expires_at));
-   }).join('')||'No hay consumos visibles.');
+ set('bonusActivity',bonusActivityRows(eligible,[...bonusUses,...dailyUses],bonusChanges).slice(0,50)
+   .map(row=>item(title(row.pack),fmt(row.date)+' · 1 sesión consumida · Consumidas hasta ese día: '+row.consumed+
+     ' · Restantes tras este consumo: '+row.remaining+' · Caducidad en ese momento: '+fmt(row.expiry)))
+   .join('')||'No hay consumos visibles.');
 }
 for(const id of ['bonusHolder','bonusFilter']) $(id).onchange=renderAdminBonuses;
 $('closeBonusEditor').onclick=()=>{$('bonusEditor').classList.add('hidden');editedBonus=null};
