@@ -21,7 +21,7 @@ header p{width:100%;text-align:center;font-size:clamp(17px,4.7vw,21px);font-weig
 <div class="bonus-instructions"><strong>🎟️ Exclusivo para socios eventuales con Funámbono</strong><p>Antes de entrenar, pulsa «Marcar mi sesión de hoy». Se descontará <strong>una sesión inmediatamente</strong>. No tienes que crear ni reservar un entrenamiento. Máximo una sesión por día, sin límite de horas.</p></div>
 <div id="markBonusArea" class="hidden"><h3>Marcar mi Funámbono</h3><button type="button" class="btn" id="markBonusBtn">✓ Marcar mi sesión de hoy</button><p id="markBonusStatus" aria-live="polite"></p></div><div id="bonusList" class="muted">Inicia sesión para consultar tus bonos.</div><p id="bonusStatus" aria-live="polite"></p></div>
 <div class="panel hidden" id="bonusAdmin"><h2>Administrar Funámbonos</h2><p class="muted">Solo administradores. Asigna Funámbonos exclusivamente a socios eventuales.</p>
-<label>Persona usuaria</label><select id="bonusUser"></select><label>Sesiones del nuevo bono</label><input id="bonusTotal" type="number" min="10" max="10" value="10" readonly><label>Importe (€)</label><input id="bonusPrice" type="number" min="40" max="40" step=".01" value="40" readonly><button class="btn" id="giveBonus">Asignar Funámbono</button><p id="giveStatus"></p>
+<button type="button" class="btn secondary" id="refreshBonusUsers">Actualizar socios</button><p id="bonusUsersStatus" role="status" aria-live="polite"></p><div id="pendingBonusUsers"></div><label>Persona usuaria</label><select id="bonusUser"></select><label>Sesiones del nuevo bono</label><input id="bonusTotal" type="number" min="10" max="10" value="10" readonly><label>Importe (€)</label><input id="bonusPrice" type="number" min="40" max="40" step=".01" value="40" readonly><button class="btn" id="giveBonus">Asignar Funámbono</button><p id="giveStatus"></p>
 <p class="muted">El descuento es inmediato al pulsar el botón, sin vinculación a entrenamientos.</p><h3>Bonos y sesiones por socio</h3><label for="bonusHolder">Titular</label><select id="bonusHolder"><option value="">Todos</option></select><label for="bonusFilter">Estado del bono</label><select id="bonusFilter"><option value="active">Activos</option><option value="">Todos</option><option value="expired">Caducados</option><option value="exhausted">Agotados</option><option value="cancelled">Anulados</option><option value="scheduled">Pendientes de inicio</option></select>
 <div id="bonusOverview"></div>
 <form id="bonusEditor" class="hidden"><h3 id="bonusEditorName">Editar Funámbono</h3><label for="bonusRemaining">Sesiones restantes</label><input id="bonusRemaining" type="number" min="0" max="10000" required><label for="bonusExpiry">Caducidad (hora de Madrid)</label><input id="bonusExpiry" type="date" required>
@@ -273,14 +273,34 @@ $('confirmRules').onclick=()=>{if(!session){$('rulesConfirmation').textContent='
 
 let bonusUses=[],dailyUses=[],adminProfiles=[];
 function errText(e){return e?.message||String(e)}
+function eligibleBonusUser(u){return u.membership_type==='occasional'&&u.member_status==='active'&&u.access_status==='active'}
+async function loadBonusUsers(){
+ if(!session||!profile?.is_admin||profile.access_status!=='active')return;
+ const uid=session.user.id,selectedUser=$('bonusUser').value;
+ $('bonusUsersStatus').textContent='Actualizando socios…';
+ try{
+ const [{data:users,error:ue},{data:apps,error:ae}]=await Promise.all([
+ sb.from('profiles').select('id,full_name,access_status,member_status,membership_type,is_admin').order('full_name'),
+ sb.from('occasional_applications').select('id,user_id,status,created_at').eq('status','pending').order('created_at',{ascending:true})]);
+ if(session?.user.id!==uid)return;if(ue)throw ue;
+ adminProfiles=(users||[]).filter(eligibleBonusUser);
+ $('bonusUser').innerHTML='<option value="">Selecciona un socio eventual</option>'+adminProfiles.map(u=>`<option value="${safe(u.id)}">${safe(u.full_name||u.id)}</option>`).join('');
+ if(adminProfiles.some(u=>u.id===selectedUser))$('bonusUser').value=selectedUser;
+ if(ae)throw ae;
+ const pending=(apps||[]).map(a=>({...a,person:(users||[]).find(u=>u.id===a.user_id)}));
+ set('pendingBonusUsers',pending.length?'<h3>Solicitudes de socio eventual pendientes</h3><p>Estas personas aún no aparecen en el desplegable porque falta aprobar su solicitud.</p>'+pending.map(a=>{const u=a.person,can=u&&!u.is_admin&&u.access_status!=='blocked'&&['unassigned','occasional'].includes(u.membership_type);return '<div class="item"><strong>'+safe(u?.full_name||'Usuario pendiente de revisar')+'</strong><p>Solicitud pendiente · '+safe(fmt(a.created_at))+'</p>'+(can?'<button type="button" class="btn secondary" data-approve-bonus-user="'+safe(a.id)+'">Aprobar como socio eventual</button>':'<p>Revisa su ficha en Mi acceso antes de aprobar.</p>')+'</div>'}).join(''):'');
+ $('bonusUsersStatus').textContent=adminProfiles.length+' socio(s) eventual(es) disponibles para asignar bono'+(pending.length?' · '+pending.length+' solicitud(es) pendientes.':'.');
+ }catch(err){if(session?.user.id===uid)$('bonusUsersStatus').textContent='No se pudo actualizar la lista: '+errText(err)}
+}
+$('refreshBonusUsers').onclick=loadBonusUsers;
+$('pendingBonusUsers').onclick=async e=>{const b=e.target.closest('[data-approve-bonus-user]');if(!b||!session||!profile?.is_admin)return;if(!confirm('¿Aprobar esta solicitud de socio eventual? Después podrás asignarle un Funámbono.'))return;b.disabled=true;const {error}=await sb.rpc('review_occasional_application',{application_id:b.dataset.approveBonusUser,decision:'approved'});if(error){$('bonusUsersStatus').textContent='No se pudo aprobar: '+error.message;b.disabled=false;return}await loadBonusUsers();await loadApprovals();$('giveStatus').textContent='✓ Solicitud aprobada. Ya puedes seleccionar a la persona para asignarle un bono.'};
+document.querySelectorAll('[data-go="bonos"]').forEach(b=>b.addEventListener('click',loadBonusUsers));
 async function adminLoad(){
  const admin=profile?.is_admin===true&&profile?.access_status==='active';
  $('bonusAdmin').classList.toggle('hidden',!admin);$('suggestAdmin').classList.toggle('hidden',!admin);
  if(!admin)return;
  try{
-  const {data:users,error:ue}=await sb.from('profiles').select('id,full_name,access_status,member_status,membership_type').order('full_name');
-  if(ue)throw ue;adminProfiles=(users||[]).filter(u=>u.membership_type==='occasional'&&u.member_status==='active'&&u.access_status==='active');
-  $('bonusUser').innerHTML='<option value="">Selecciona un socio eventual</option>'+adminProfiles.map(u=>`<option value="${safe(u.id)}">${safe(u.full_name||u.id)}</option>`).join('');
+  await loadBonusUsers();
   try{const {data:msgs,error:me}=await sb.from('suggestions').select('*').order('created_at',{ascending:false}).limit(50);if(me)throw me;set('suggestList',(msgs||[]).map(m=>item((m.category||'Aviso')+' · '+(m.optional_name||'Anónimo'),m.body)).join('')||'No hay mensajes.')}catch(err){set('suggestList','No se pudo cargar el buzón: '+safe(errText(err)))}
  }catch(e){set('suggestList','No se pudo cargar el panel: '+safe(errText(e)))}
 }
