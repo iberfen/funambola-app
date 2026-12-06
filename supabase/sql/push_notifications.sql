@@ -52,8 +52,13 @@ begin
 exception when others then raise warning 'Push dispatch will retry on next scheduled run';
 end;$$;
 revoke all on function funambola_private.kick_push() from public,anon,authenticated;
-create function funambola_private.queue_push() returns trigger language plpgsql security definer set search_path='' as $$
-declare cat text; heading text; msg text; dest text; author uuid; personal uuid; admins boolean:=false; source text;
+CREATE OR REPLACE FUNCTION funambola_private.queue_push()
+ RETURNS trigger
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO ''
+AS $function$
+declare cat text; heading text; msg text; dest text; author uuid; personal uuid; admins boolean:=false; source text; author_name text;
 begin
  source:=tg_table_name||':'||new.id::text||':'||tg_op;
  case tg_table_name
@@ -70,6 +75,11 @@ begin
  when 'membership_alerts' then cat:='personal';heading:='Aviso de cuota · Funámbola';msg:='Tienes un aviso sobre tu cuota.';dest:='cuotas';personal:=new.user_id;
  else return new;
  end case;
+ if tg_table_name in ('trainings','calendar_events') then
+   select nullif(btrim(p.full_name),'') into author_name from public.profiles p where p.id=author;
+   author_name:=coalesce(author_name,'Un socio');
+   msg:=author_name||case when tg_table_name='trainings' then ' ha creado un entrenamiento.' else ' ha creado un evento.' end||' Abre la app para verlo.';
+ end if;
  insert into public.push_notifications(recipient_id,category,title,body,target,source_key)
  select p.id,cat,heading,msg,dest,source from public.profiles p
  where p.access_status='active' and (not admins or p.is_admin) and (personal is null or p.id=personal)
@@ -77,7 +87,7 @@ begin
  on conflict(recipient_id,source_key) do nothing;
  perform funambola_private.kick_push();
  return new;
-end;$$;
+end;$function$;
 revoke all on function funambola_private.queue_push() from public,anon,authenticated;
 create trigger push_chat after insert on public.chat_messages for each row execute function funambola_private.queue_push();
 create trigger push_training after insert on public.trainings for each row execute function funambola_private.queue_push();
