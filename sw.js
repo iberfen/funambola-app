@@ -1,14 +1,14 @@
-const SHELL = 'funambola-shell-v13';
+const SHELL = 'funambola-shell-v14';
 const root = new URL('./', self.location.href).href;
 
 self.addEventListener('install', event => {
   event.waitUntil(caches.open(SHELL)
-    .then(cache => cache.addAll([root, './icon-192.png', './icon-512.png', './manifest.webmanifest']))
+    .then(cache => cache.addAll([root, './circus-clown.webp', './icon-192.png', './icon-512.png', './manifest.webmanifest']))
     .then(() => self.skipWaiting()));
 });
 
 self.addEventListener('activate', event => {
-  event.waitUntil(Promise.all(['funambola-shell-v12', 'funambola-shell-v11', 'funambola-shell-v10', 'funambola-shell-v9', 'funambola-shell-v8', 'funambola-shell-v7', 'funambola-shell-v6', 'funambola-shell-v5', 'funambola-shell-v1', 'funambola-shell-v2', 'funambola-shell-v3', 'funambola-shell-v4'].map(key => caches.delete(key)))
+  event.waitUntil(Promise.all(['funambola-shell-v13', 'funambola-shell-v12', 'funambola-shell-v11', 'funambola-shell-v10', 'funambola-shell-v9', 'funambola-shell-v8', 'funambola-shell-v7', 'funambola-shell-v6', 'funambola-shell-v5', 'funambola-shell-v1', 'funambola-shell-v2', 'funambola-shell-v3', 'funambola-shell-v4'].map(key => caches.delete(key)))
     .then(() => self.clients.claim()));
 });
 
